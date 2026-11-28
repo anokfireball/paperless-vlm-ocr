@@ -18,7 +18,7 @@ ANNOTATION = "# renovate: datasource=docker depName=ghcr.io/paperless-ngx/paperl
 
 
 def require_repository() -> None:
-    """Layout tests read the checkout; inside the Paperless image only site/ is mounted."""
+    """Layout tests read the checkout; skip when only the installed package tree exists."""
     if not INIT.is_file():
         pytest.skip("version layout test needs the repository checkout")
 

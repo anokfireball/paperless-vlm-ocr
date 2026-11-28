@@ -9,18 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Unit tests and source checks
+  checks:
+    name: Source checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install test dependencies
-        run: pip install pytest openai
 
       - name: Fail on tab characters under site/
         run: |
@@ -36,9 +29,6 @@ jobs:
           test "$dist" = "paperless_vlm_ocr-${version}.dist-info"
           test "$(sed -n 's/^Version: //p' "site/${dist}/METADATA")" = "$version"
           echo "dist-info directory and METADATA match version ${version}"
-
-      - name: Run unit tests
-        run: PYTHONPATH=site pytest -q tests
 
   paperless:
     name: Verify against the Paperless image
@@ -80,18 +70,19 @@ jobs:
           print("entry point ok:", dist_version, "paperless", running, "supported", supported)
           '
 
-      - name: Run unit tests inside the Paperless image when pytest is available
+      - name: Run unit tests inside the Paperless image
         run: |
           docker run --rm --read-only --tmpfs /tmp \
-            -v "$PWD/site:/usr/src/paperless/vlm-ocr:ro" \
-            -v "$PWD/tests:/t:ro" \
-            -e PYTHONPATH=/usr/src/paperless/vlm-ocr \
+            -v "$PWD/site:/repo/site:ro" \
+            -v "$PWD/tests:/repo/tests:ro" \
+            -e HOME=/tmp \
+            -e PYTHONPATH=/repo/site \
             --entrypoint sh "$PAPERLESS_IMAGE" -c '
-          if python3 -c "import pytest" 2>/dev/null; then
-            python3 -m pytest -q -p no:cacheprovider /t
-          else
-            echo "pytest is not installed in the Paperless image; skipping in-image tests"
-          fi'
+          python3 -m pip install --quiet --disable-pip-version-check \
+            --no-cache-dir --root-user-action=ignore --target /tmp/deps pytest &&
+          python3 -c "import openai; assert \"/tmp/deps\" not in openai.__file__; print(\"image openai\", openai.__version__)" &&
+          PYTHONPATH=/repo/site:/tmp/deps \
+            python3 -m pytest -q -rs -p no:cacheprovider /repo/tests'
 
       - name: Smoke parse inside the Paperless image
         run: |
@@ -120,7 +111,7 @@ jobs:
 
   image:
     name: Publish image and release
-    needs: [test, paperless]
+    needs: [checks, paperless]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

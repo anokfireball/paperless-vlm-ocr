@@ -297,21 +297,30 @@ the plugin.
 
 ## Development & releasing
 
-Unit tests need Python 3.12, `pytest` and `openai`; the smoke test and CI need
-Docker. Run the tests with the plugin tree on `PYTHONPATH`:
+Unit tests run on the interpreter and dependencies shipped in the verified
+Paperless image, so local runs match both CI and production. Use the version
+from `VERIFIED_PAPERLESS`:
 
 ```sh
-PYTHONPATH=site pytest -q tests
+version=$(PYTHONPATH=site python3 -c 'import paperless_vlm_ocr; print(paperless_vlm_ocr.VERIFIED_PAPERLESS)')
+docker run --rm --read-only --tmpfs /tmp \
+  -v "$PWD/site:/repo/site:ro" \
+  -v "$PWD/tests:/repo/tests:ro" \
+  -e HOME=/tmp \
+  -e PYTHONPATH=/repo/site \
+  --entrypoint sh "ghcr.io/paperless-ngx/paperless-ngx:${version}" -c '
+  python3 -m pip install --quiet --disable-pip-version-check --no-cache-dir \
+    --root-user-action=ignore --target /tmp/deps pytest &&
+  PYTHONPATH=/repo/site:/tmp/deps python3 -m pytest -q -rs -p no:cacheprovider /repo/tests'
 ```
 
 CI (`.github/workflows/ci.yaml`) runs three jobs:
 
-1. test: no tab characters under `site/`, the three version places agree, unit
-   tests.
+1. checks: no tab characters under `site/`, and the three version places agree.
 2. paperless: against `VERIFIED_PAPERLESS`, checks the entry point,
-   distribution version and supported version; runs unit tests inside the image
-   when `pytest` is available; and does a smoke parse whose unreachable
-   endpoint proves the Tesseract fallback, the archive and the decision log.
+   distribution version and supported version; runs the unit tests and a smoke
+   parse inside the image, whose unreachable endpoint proves the Tesseract
+   fallback, the archive and the decision log.
 3. image: on `main` only, and only when `v<version>` is not tagged yet. Builds
    and pushes `ghcr.io/anokfireball/paperless-vlm-ocr:<version>` for
    `linux/amd64` and `linux/arm64`, then creates the tag and a GitHub release
