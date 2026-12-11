@@ -120,31 +120,41 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Read version and look for its tag
+      - name: Read version
         id: version
         run: |
           version=$(PYTHONPATH=site python3 -c 'import paperless_vlm_ocr; print(paperless_vlm_ocr.__version__)')
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          if [ -n "$(git ls-remote --tags origin "refs/tags/v${version}")" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::tag v${version} already exists; nothing to publish"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "publishing ${version}"
-          fi
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.version.outputs.exists == 'false'
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: steps.version.outputs.exists == 'false'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Look for the image and the tag
+        id: exists
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if docker buildx imagetools inspect "ghcr.io/anokfireball/paperless-vlm-ocr:${VERSION}" > /dev/null 2>&1; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::image ${VERSION} already exists in GHCR"
+          else
+            echo "image=false" >> "$GITHUB_OUTPUT"
+            echo "publishing image ${VERSION}"
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v${VERSION}")" ]; then
+            echo "tag=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::tag v${VERSION} already exists"
+          else
+            echo "tag=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        if: steps.version.outputs.exists == 'false'
+        if: steps.exists.outputs.image == 'false'
         with:
           context: .
           push: true
@@ -154,7 +164,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/anokfireball/paperless-vlm-ocr
 
       - name: Create tag and GitHub release
-        if: steps.version.outputs.exists == 'false'
+        if: steps.exists.outputs.tag == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
